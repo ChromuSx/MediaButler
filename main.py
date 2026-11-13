@@ -89,6 +89,10 @@ class MediaButler:
         # Connect to database
         if self.database_manager:
             await self.database_manager.connect()
+            # The queue lives in the bot process and is empty at startup.
+            interrupted = await self.database_manager.fail_interrupted_downloads()
+            if interrupted:
+                self.logger.info("Marked %d interrupted downloads as failed", interrupted)
             set_database_manager(self.database_manager)
             self.logger.info("✅ Database initialized")
 

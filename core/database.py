@@ -260,6 +260,28 @@ class DatabaseManager:
         await self._connection.commit()
         return cursor.lastrowid
 
+    async def fail_interrupted_downloads(self) -> int:
+        """Move jobs from the previous bot process out of the active queue."""
+        async with self._connection.execute(
+            """
+            UPDATE downloads
+            SET status = ?, error_message = ?, completed_at = CURRENT_TIMESTAMP
+            WHERE status IN (?, ?, ?, ?)
+            """,
+            (
+                DownloadStatus.FAILED.value,
+                "Download interrupted by a bot restart. Resend the file to retry.",
+                DownloadStatus.DOWNLOADING.value,
+                DownloadStatus.QUEUED.value,
+                DownloadStatus.WAITING_SPACE.value,
+                DownloadStatus.PENDING.value,
+            ),
+        ) as cursor:
+            updated = cursor.rowcount
+
+        await self._connection.commit()
+        return updated
+
     async def update_download_status(
         self,
         message_id: int,
