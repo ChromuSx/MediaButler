@@ -10,6 +10,8 @@ import handlers.files as files_module
 from core.ai_parser import AIParseResult
 from core.tmdb_client import TMDBClient
 from handlers.files import FileHandlers
+from handlers.callbacks import CallbackHandlers
+from core.downloader import DownloadManager
 from models.download import DownloadInfo, MediaType, SeriesInfo, TMDBResult
 
 CAPTION = "Jeepers Creepers 3 [SUB-ITA] (2017)\n\n16/02/2024, 14:45:59 da walker111"
@@ -171,3 +173,39 @@ def test_text_handler_registration_excludes_file_captions(handler):
     assert not text_filter(file_event(CAPTION))
     assert text_filter(SimpleNamespace(file=None, text="2"))
     assert not text_filter(SimpleNamespace(file=None, text="/status"))
+
+
+@pytest.mark.parametrize("with_tmdb", [False, True])
+async def test_download_again_uses_normal_recognition(handler, with_tmdb):
+    handler.tmdb = Mock() if with_tmdb else None
+    handler._process_with_tmdb = AsyncMock()
+    manager = DownloadManager.__new__(DownloadManager)
+    manager.active_downloads = {}
+    manager.config = handler.config
+    manager.config.logger = handler.logger
+    manager.config.limits.max_concurrent_downloads = 2
+    manager.queue_download = AsyncMock(return_value=1)
+    manager.download_tasks = {}
+    handler.downloads = manager
+    duplicate = {"created_at": "2026-01-01", "size_bytes": 1000000, "status": "completed"}
+    handler.database = Mock(check_duplicate_file=AsyncMock(return_value=duplicate))
+    handler.auth.check_callback_authorized = AsyncMock(return_value=True)
+    handler.auth.can_manage_download = Mock(return_value=True)
+    event = file_event("Example S04E01", "Example.S04E01.mp4")
+    await handler.file_handler(event)
+    button = event.reply.call_args.kwargs["buttons"][1][0]
+    assert button.data == b"dup_download_347"
+    callback = SimpleNamespace(
+        sender_id=event.sender_id, data=button.data, edit=AsyncMock(), reply=AsyncMock(), answer=AsyncMock()
+    )
+    callbacks = CallbackHandlers(None, handler.auth, manager, handler.space, handler.process_file)
+    await callbacks.callback_handler(callback)
+    callback.answer.assert_not_awaited()
+    if with_tmdb:
+        handler._process_with_tmdb.assert_awaited_once_with(callback, manager.get_download_info(event.message.id))
+        return
+    callback.data = callback.reply.call_args.kwargs["buttons"][0][0].data
+    assert callback.data.startswith(b"tv_")
+    await callbacks.callback_handler(callback)
+    manager.queue_download.assert_awaited_once()
+    assert manager.queue_download.call_args.args[0].message is event.message

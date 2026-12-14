@@ -100,20 +100,21 @@ class FileHandlers:
 
         download_info.series_info = series_info
 
-        # Check for duplicates
-        if self.database:
-            duplicate = await self.database.check_duplicate_file(filename, event.sender_id)
+        duplicate = await self.database.check_duplicate_file(filename, event.sender_id) if self.database else None
 
-            if duplicate:
-                await self._show_duplicate_warning(event, download_info, duplicate)
-                return
-
-        # Add to manager
+        # Button callbacks look up the pending request by message ID.
         if not self.downloads.add_download(download_info):
             await event.reply("⚠️ Download already processing for this file")
             return
 
-        # Process with TMDB if available
+        if duplicate:
+            await self._show_duplicate_warning(event, download_info, duplicate)
+            return
+
+        await self.process_file(event, download_info)
+
+    async def process_file(self, event, download_info: DownloadInfo):
+        """Continue normal media recognition after any duplicate decision."""
         if self.tmdb:
             await self._process_with_tmdb(event, download_info)
         else:

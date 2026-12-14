@@ -66,13 +66,6 @@ class MediaButler:
             database_manager=self.database_manager,
         )
 
-        self.callback_handlers = CallbackHandlers(
-            client=self.client,
-            auth_manager=self.auth_manager,
-            download_manager=self.download_manager,
-            space_manager=self.space_manager,
-        )
-
         self.file_handlers = FileHandlers(
             client=self.client,
             auth_manager=self.auth_manager,
@@ -80,6 +73,14 @@ class MediaButler:
             tmdb_client=self.tmdb_client,
             space_manager=self.space_manager,
             database_manager=self.database_manager,
+        )
+
+        self.callback_handlers = CallbackHandlers(
+            client=self.client,
+            auth_manager=self.auth_manager,
+            download_manager=self.download_manager,
+            space_manager=self.space_manager,
+            process_file=self.file_handlers.process_file,
         )
 
     async def start(self):

@@ -3,6 +3,7 @@ Database manager for MediaButler
 Handles persistent storage of download history, statistics, and user preferences
 """
 
+import asyncio
 import aiosqlite
 from pathlib import Path
 from typing import Optional, List, Dict, Any
@@ -392,35 +393,25 @@ class DatabaseManager:
         return [dict(row) for row in rows]
 
     async def check_duplicate_file(self, filename: str, user_id: Optional[int] = None) -> Optional[Dict]:
-        """Check if file was already downloaded"""
-
-        if user_id:
-            cursor = await self._connection.execute(
-                """
-                SELECT * FROM downloads
-                WHERE (filename = ? OR original_filename = ?)
-                AND user_id = ?
-                AND status = ?
-                ORDER BY created_at DESC
-                LIMIT 1
+        """Return the newest completed match that still exists on disk."""
+        async with self._connection.execute(
+            """
+            SELECT * FROM downloads
+            WHERE (filename = ? OR original_filename = ?)
+              AND (? IS NULL OR user_id = ?)
+              AND status = ?
+              AND final_path IS NOT NULL AND final_path != ''
+            ORDER BY created_at DESC, id DESC
             """,
-                (filename, filename, user_id, DownloadStatus.COMPLETED.value),
-            )
-        else:
-            cursor = await self._connection.execute(
-                """
-                SELECT * FROM downloads
-                WHERE (filename = ? OR original_filename = ?)
-                AND status = ?
-                ORDER BY created_at DESC
-                LIMIT 1
-            """,
-                (filename, filename, DownloadStatus.COMPLETED.value),
-            )
-
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+            (filename, filename, user_id, user_id, DownloadStatus.COMPLETED.value),
+        ) as cursor:
+            async for row in cursor:
+                path = Path(row["final_path"])
+                try:
+                    if await asyncio.to_thread(path.is_file):
+                        return dict(row)
+                except (OSError, ValueError) as error:
+                    self.logger.warning("Cannot verify duplicate %s: %s", path, error)
         return None
 
     # ==================== USER STATISTICS ====================

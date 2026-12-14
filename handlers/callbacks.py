@@ -18,11 +18,13 @@ class CallbackHandlers:
         auth_manager: AuthManager,
         download_manager: DownloadManager,
         space_manager: SpaceManager,
+        process_file,
     ):
         self.client = client
         self.auth = auth_manager
         self.downloads = download_manager
         self.space = space_manager
+        self.process_file = process_file
         self.config = download_manager.config
         self.logger = self.config.logger
 
@@ -376,38 +378,8 @@ class CallbackHandlers:
             )
 
         elif action == "download":
-            # Download again - proceed with normal flow
-            await event.edit(
-                f"📥 **Downloading duplicate file**\n\n" f"📁 File: `{download_info.filename}`\n" f"⏳ Processing..."
-            )
-
-            # Determine media type and proceed
-            if download_info.selected_tmdb:
-                if download_info.selected_tmdb.is_tv_show:
-                    await self._process_tv_selection(event, download_info)
-                else:
-                    await self._process_movie_selection(event, download_info)
-            elif download_info.is_movie is not None:
-                if download_info.is_movie:
-                    await self._process_movie_selection(event, download_info)
-                else:
-                    await self._process_tv_selection(event, download_info)
-            else:
-                # Show manual type selection
-                buttons = [
-                    [
-                        Button.inline("🎬 Movie", f"movie_{msg_id}"),
-                        Button.inline("📺 TV Series", f"tv_{msg_id}"),
-                    ],
-                    [Button.inline("❌ Cancel", f"cancel_{msg_id}")],
-                ]
-
-                await event.edit(
-                    f"📁 **File:** `{download_info.filename}`\n"
-                    f"📏 **Size:** {download_info.size_gb:.1f} GB\n\n"
-                    f"**Select media type:**",
-                    buttons=buttons,
-                )
+            await event.edit(f"📥 **Download Again**\n\n📁 File: `{download_info.filename}`", buttons=None)
+            await self.process_file(event, download_info)
 
         elif action == "rename":
             # Mark for rename and prompt user
