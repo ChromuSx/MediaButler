@@ -22,323 +22,120 @@
   <strong>Modular Telegram bot for automatic organization of your media library</strong>
 </p>
 
-## ✨ Features
+MediaButler saves videos sent or forwarded to a Telegram bot, organizes movies and TV episodes, and tracks downloads in SQLite. Files stay local by default. You can also [deliver verified copies to cloud storage](CLOUD_STORAGE.md) and notify Jellyfin.
 
-- 🎬 **Smart Organization** - Automatically creates folders for movies and TV series
-- 📺 **Series Detection** - Recognizes season/episode patterns (S01E01, 1x01, etc.)
-- 🎯 **TMDB Integration** - Metadata, posters, and automatic renaming
-- 📁 **Clean Structure** - Movies in individual folders, series organized by season
-- ⏳ **Queue Management** - Multiple downloads with configurable limits
-- 💾 **Space Monitoring** - Real-time control with automatic queue management
-- 👥 **Multi-user** - Whitelist system for authorized users
-- 🔄 **Resilience** - Resume and automatic retry support
-- 🐳 **Docker Ready** - Easy deployment with Docker Compose
+## 🚀 Quick start
 
-## 🏗️ Architecture
+You'll need a Telegram API ID and hash from [my.telegram.org](https://my.telegram.org), a bot token from [@BotFather](https://t.me/botfather), and your numeric Telegram user ID.
 
-The project uses a modular architecture for maximum maintainability and extensibility:
-
-```
-mediabutler/
-├── main.py                 # Main entry point
-├── core/                   # Core system modules
-│   ├── __init__.py
-│   ├── config.py          # Centralized configuration
-│   ├── auth.py            # Authentication management
-│   ├── downloader.py      # Download and queue management
-│   ├── space_manager.py   # Disk space monitoring
-│   └── tmdb_client.py     # TMDB API client
-├── handlers/              # Telegram event handlers
-│   ├── __init__.py
-│   ├── commands.py        # Command handlers (/start, /status, etc.)
-│   ├── callbacks.py       # Inline button handlers
-│   └── files.py           # Received file handlers
-├── models/                # Data models
-│   ├── __init__.py
-│   └── download.py        # Download info dataclass
-├── utils/                 # Utilities and helpers
-│   ├── __init__.py
-│   ├── naming.py          # File name parser and management
-│   ├── formatters.py      # Message formatting
-│   └── helpers.py         # Generic helpers
-└── requirements.txt       # Python dependencies
-```
-
-### 📦 Main Modules
-
-#### Core
-- **`config`**: Centralized configuration management with validation
-- **`auth`**: Multi-user authorization system with admin
-- **`downloader`**: Download manager with queues, retry, and error handling
-- **`space_manager`**: Space monitoring and smart cleanup
-- **`tmdb_client`**: TMDB integration with rate limiting
-
-#### Handlers
-- **`commands`**: All bot commands (`/start`, `/status`, `/space`, etc.)
-- **`callbacks`**: Inline button and interaction management
-- **`files`**: Processing of received files with content recognition
-
-#### Utils
-- **`naming`**: Smart file name parsing and folder structure creation
-- **`formatters`**: Telegram message formatting and progress bar
-- **`helpers`**: Retry logic, validation, rate limiting, async helpers
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Python 3.11+ or Docker
-
-Local storage is the default. For optional verified cloud delivery and Jellyfin updates, see [Cloud delivery](CLOUD_STORAGE.md).
-- Telegram API credentials ([my.telegram.org](https://my.telegram.org))
-- Bot token from [@BotFather](https://t.me/botfather)
-- (Optional) TMDB API key for metadata
-
-### Docker Installation (Recommended)
-
-1. **Clone the repository**:
 ```bash
 git clone https://github.com/ChromuSx/MediaButler.git
 cd MediaButler
-```
-
-2. **Configure environment**:
-```bash
 cp .env.example .env
-nano .env  # Enter your credentials
 ```
 
-3. **Start with Docker Compose**:
+Open `.env` and fill in `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_BOT_TOKEN`. Set `AUTHORIZED_USERS` to a comma-separated list of numeric IDs, with the administrator first.
+
+> **First launch** — With an empty allowlist and no saved users, the first person to contact the bot becomes administrator.
+
+### Docker Compose
+
+Set `MOVIES_PATH`, `TV_PATH`, and `TEMP_PATH` to writable **host directories**. Compose mounts them at `/media/movies`, `/media/tv`, and `/media/temp` inside the container. The image runs as UID 1000. Make sure that user can also write to `./session` and `./data`.
+
+Start just the bot and follow its logs.
+
 ```bash
-docker compose up -d
+docker compose up -d --build mediabutler-bot
+docker compose logs -f mediabutler-bot
 ```
 
-### Manual Installation
+The [Compose file](docker-compose.yml) lists the environment variables each service receives. For optional settings such as `OPENAI_*`, `SUBTITLE_*`, `EXTRACTION_*`, or `MEDIABUTLER_*`, add the variables you need to the service's `environment` section. Editing `.env` alone only affects variables referenced by Compose. Run `docker compose up -d mediabutler-bot` again to apply changes.
 
-1. **Setup Python environment**:
+### Local Python installation
+
+Use Python 3.11 or later. Set the three storage paths to writable local directories and change `SESSION_PATH` to `./session/bot_session`. From the repository root, create a virtual environment and activate it with the command for your shell.
+
 ```bash
-python -m venv venv
-source venv/bin/activate  # Linux/Mac
-# or
-venv\Scripts\activate  # Windows
+python -m venv .venv
+source .venv/bin/activate
 ```
 
-2. **Install dependencies**:
-```bash
-pip install -r requirements.txt
-```
+In Windows PowerShell, use `.\.venv\Scripts\Activate.ps1` for activation. Then run the following in either shell.
 
-3. **Configure and start**:
 ```bash
-cp .env.example .env
-nano .env  # Configure credentials
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-## 📖 Configuration
+## 🎬 Your first download
 
-### Main Environment Variables
+1. Open the bot in Telegram and send `/start`. Use `/space` to check storage.
+2. Send or forward a video. A caption such as `Breaking Bad S01E01` helps when the filename is generic. The bot looks for a useful title in the caption before falling back to the filename.
+3. Review the match. If prompted, choose movie or TV series and supply the season. When a duplicate warning appears, **Download Again** takes you through recognition again. The bot checks that a previous local file still exists before warning you.
+4. Follow progress with `/status`. Downloads queue when all slots are busy. Use `/waiting` to see files held for disk space.
+5. Check `/history` for the outcome. Movies get their own folders under `MOVIES_PATH`. Episodes are grouped by show and season under `TV_PATH`.
 
-```env
-# Telegram (Required)
-TELEGRAM_API_ID=123456
-TELEGRAM_API_HASH=abcdef123456
-TELEGRAM_BOT_TOKEN=123456:ABC-DEF
+**After a restart**, the bot marks interrupted downloads as failed in SQLite. Resend the file to retry. For a failed cloud delivery, check the local staging directory first.
 
-# TMDB (Optional but recommended)
-TMDB_API_KEY=your_tmdb_api_key
-TMDB_LANGUAGE=en-US
+## ⚙️ Optional features
 
-# Paths
-MOVIES_PATH=/media/movies
-TV_PATH=/media/tv
-TEMP_PATH=/media/temp
+See [`.env.example`](.env.example) for settings and sample values.
 
-# Authorizations
-AUTHORIZED_USERS=123456789,987654321
+| Feature | Configuration and behavior |
+| --- | --- |
+| Metadata | Set `TMDB_API_KEY` for title matching and metadata. The example uses `TMDB_LANGUAGE=it-IT`. |
+| AI recognition | Set `OPENAI_ENABLED=true` and `OPENAI_API_KEY`. When available, OpenAI receives the filename or caption-derived title for the first parsing pass. The bot checks suggested titles against TMDB when configured. |
+| Queue and disk space | The defaults allow 3 simultaneous downloads, reserve 5 GB, warn at 10 GB, and recheck space every 30 seconds. Adjust `MAX_CONCURRENT_DOWNLOADS`, `MIN_FREE_SPACE_GB`, `WARNING_THRESHOLD_GB`, and `SPACE_CHECK_INTERVAL`. |
+| History and preferences | SQLite is enabled by default at `data/mediabutler.db`. Keep the data and Telegram session directories across deployments. |
+| Archives | ZIP, RAR, and 7z extraction is enabled by default. Set `EXTRACTION_ENABLED=false` to disable it or `EXTRACTION_DELETE_AFTER=false` to keep archives after successful extraction. RAR files may require an external extractor. |
+| Subtitles | Set `SUBTITLE_ENABLED=true` and choose `SUBTITLE_LANGUAGES` (for example, `it,en`). Enable `SUBTITLE_AUTO_DOWNLOAD` to request subtitles automatically. |
 
-# Limits
-MAX_CONCURRENT_DOWNLOADS=3
-MIN_FREE_SPACE_GB=5
-WARNING_THRESHOLD_GB=10
+### Cloud storage and Jellyfin
+
+Configure both `MEDIABUTLER_CLOUD_MOVIES` and `MEDIABUTLER_CLOUD_TV` with rclone destinations. Follow the [cloud setup guide](CLOUD_STORAGE.md) for credentials, optional mount checks, and Jellyfin notifications.
+
+Keep `TEMP_PATH` on persistent local storage. MediaButler reads each upload back in full to verify its size and SHA-256. It removes the staged files only after the whole batch and any configured checks and notifications succeed. If delivery fails, inspect `TEMP_PATH/cloud-*` before retrying. Delivery does not resume automatically.
+
+### Web dashboard and API
+
+The React dashboard shows downloads, statistics, users, and deployment settings. The Docker image includes a built frontend served by FastAPI, so the separate Vite service is optional.
+
+> **Access warning** — The [login handler](web/backend/routers/auth.py) includes the fixed credentials `admin` / `admin`. Changing `JWT_SECRET_KEY` does not change this password. The supplied Compose file publishes ports on all interfaces. Keep the dashboard and API private.
+
+For local access, set a unique `JWT_SECRET_KEY` in `.env` and change the `mediabutler-api` port mapping in [docker-compose.yml](docker-compose.yml) to `"127.0.0.1:8000:8000"`. Then start the API alongside the bot.
+
+```bash
+docker compose up -d --build mediabutler-api
 ```
 
-See [`.env.example`](.env.example) for all available options.
+Open the [dashboard](http://127.0.0.1:8000/) or check [API health](http://127.0.0.1:8000/api/health). The **Settings** page displays deployment values. Apply changes through the environment and recreate the affected services.
 
-## 🎯 Usage
+## 💬 Telegram commands
 
-### Bot Commands
+All commands require authorization. Only the administrator can use the last two.
 
-| Command      | Description                      | Permissions |
-|--------------|----------------------------------|-------------|
-| `/start`     | Start bot and show info          | All         |
-| `/status`    | Show active downloads and queue  | All         |
-| `/space`     | Disk space details               | All         |
-| `/waiting`   | Files waiting for space          | All         |
-| `/cancel_all`| Cancel all downloads             | All         |
-| `/help`      | Show command guide               | All         |
-| `/users`     | List authorized users            | Admin       |
-| `/stop`      | Stop the bot                     | Admin       |
-
-### Download Workflow
-
-1. **Send/forward** a video file to the bot
-2. Bot **analyzes** the name and searches TMDB
-3. **Confirm** or select Movie/TV Series
-4. For series, **select season** if needed
-5. **Automatic download** or queued
-
-### Resulting Folder Structure
-
-```
-/media/
-├── movies/
-│   ├── Avatar (2009)/
-│   │   └── Avatar (2009).mp4
-│   └── Inception (2010)/
-│       └── Inception (2010).mp4
-└── tv/
-    ├── Breaking Bad [EN]/
-    │   ├── Season 01/
-    │   │   ├── Breaking Bad - S01E01 - Pilot.mp4
-    │   │   └── Breaking Bad - S01E02 - Cat's in the Bag.mp4
-    │   └── Season 02/
-    └── The Office/
-        └── Season 04/
-```
+| Commands | Purpose |
+| --- | --- |
+| `/start`, `/menu`, `/help` | Open the welcome screen, interactive menu, or command guide. |
+| `/status`, `/downloads` | Check the queue and inspect active downloads. |
+| `/space`, `/waiting` | Check disk space and files waiting for room. |
+| `/cancel`, `/cancel_all` | Select one active download or confirm cancellation of all downloads, including queued and waiting files. |
+| `/settings`, `/mysettings` | View bot settings and manage personal preferences. |
+| `/subtitles`, `/sub_toggle`, `/sub_auto` | View subtitle settings, toggle subtitles, or toggle automatic downloads. |
+| `/stats`, `/history` | View statistics and download history with SQLite enabled. |
+| `/users`, `/stop` | List authorized users or request bot shutdown (admin only). |
 
 ## 🔧 Development
 
-### Extending the Bot
+[main.py](main.py) starts the Telegram client. [handlers/](handlers/) handles commands, callbacks, and incoming files. [core/](core/) contains recognition, downloads, storage, and persistence. The dashboard lives in [web/backend/](web/backend/) and [web/frontend/](web/frontend/).
 
-The modular design makes it easy to add new features:
-
-#### Add a New Command
-
-1. Create the method in `handlers/commands.py`:
-```python
-async def mycommand_handler(self, event):
-    """Handler for /mycommand"""
-    if not await self.auth.check_authorized(event):
-        return
-    
-    # Command logic
-    await event.reply("Command response")
-```
-
-2. Register in `register()`:
-```python
-self.client.on(events.NewMessage(pattern='/mycommand'))(self.mycommand_handler)
-```
-
-#### Add a Metadata Provider
-
-1. Create a new module in `core/`:
-```python
-# core/metadata_provider.py
-class MetadataProvider:
-    async def search(self, query: str):
-        # Implement search
-        pass
-```
-
-2. Integrate in `FileHandlers` or where needed
-
-### Testing
+Run the suite from the repository root after installing the Python dependencies. [pytest.ini](pytest.ini) enables coverage reports by default.
 
 ```bash
-# Unit tests
 python -m pytest tests/
-
-# Test with coverage
-python -m pytest --cov=core --cov=handlers --cov=utils tests/
 ```
 
-### Code Style
-
-The project follows PEP 8:
-```bash
-# Formatting
-black .
-
-# Linting
-flake8 . --max-line-length=100
-
-# Type checking
-mypy .
-```
-
-## 🐳 Docker
-
-### Build Image
-
-```bash
-docker build -t mediabutler:latest .
-```
-
-### Custom Docker Compose
-
-```yaml
-version: '3.8'
-
-services:
-  mediabutler:
-    image: mediabutler:latest
-    container_name: mediabutler
-    restart: unless-stopped
-    env_file: .env
-    volumes:
-      - ${MOVIES_PATH}:/media/movies
-      - ${TV_PATH}:/media/tv
-      - ./session:/app/session
-    networks:
-      - media_network
-
-networks:
-  media_network:
-    external: true
-```
-
-## 📊 Monitoring
-
-### Logs
-
-```bash
-# Docker logs
-docker logs -f mediabutler
-
-# Log file (if configured)
-tail -f logs/mediabutler.log
-```
-
-### Metrics
-
-The bot exposes internal metrics via the `/status` command:
-- Active downloads
-- Queued files
-- Available space
-- Download speed
-
-## 🚧 Roadmap
-
-- [ ] Web UI for management
-- [ ] Jellyfin/Plex integration
-- [ ] Subtitle support
-- [ ] Playlist/channel downloads
-- [ ] Customizable notifications
-- [ ] Configuration backup/restore
-- [ ] REST API for integrations
-- [ ] Full multi-language support
-
-## 🤝 Contributing
-
-Contributions welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-1. Fork the project
-2. Create feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit changes (`git commit -m 'Add AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open Pull Request
+Contributions are welcome. Open a pull request with a description of the change and the checks you ran.
 
 ## 💖 Support the Project
 
