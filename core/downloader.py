@@ -3,11 +3,14 @@ Download and queue management
 """
 
 import asyncio
+import tempfile
 import time
 from pathlib import Path
 from typing import Dict, Optional, Set, List
 from telethon import TelegramClient
+from telethon.errors import FloodWaitError
 from core.config import get_config
+from core.cloud_storage import CloudStorage, DeliveryError, filename_part
 from core.space_manager import SpaceManager
 from core.tmdb_client import TMDBClient
 from core.subtitle_manager import SubtitleManager
@@ -50,6 +53,7 @@ class DownloadManager:
         self.subtitle_manager = SubtitleManager()
         self.extractor = ArchiveExtractor()
         self.config = get_config()
+        self.cloud = CloudStorage(self.config.cloud) if getattr(self.config, "cloud", None) else None
         self.logger = self.config.logger
 
         # Data structures for download management
@@ -59,9 +63,24 @@ class DownloadManager:
         self.space_waiting_queue: list[QueueItem] = []
         self.cancelled_downloads: Set[int] = set()
 
+        self._edits_paused_until = 0.0
+
         # Workers
         self.workers = []
         self.space_monitor_task = None
+
+    async def edit_status(self, event, text, **kwargs):
+        """Status edits are optional. A Telegram edit limit applies across workers."""
+        if time.monotonic() < self._edits_paused_until:
+            return
+        try:
+            await event.edit(text, **kwargs)
+        except FloodWaitError as exc:
+            delay = max(1, exc.seconds)
+            self._edits_paused_until = max(self._edits_paused_until, time.monotonic() + delay)
+            self.logger.warning("Telegram status edits paused for %ds, downloads continue", delay)
+        except Exception as exc:
+            self.logger.warning("Telegram status edit skipped: %s", type(exc).__name__)
 
     async def start_workers(self):
         """Start workers to process downloads"""
@@ -284,12 +303,9 @@ class DownloadManager:
 
                     # Notify user if possible
                     if download_info.event:
-                        try:
-                            await download_info.event.edit(
-                                self.space_manager.format_space_warning(download_info.dest_path, size_gb)
-                            )
-                        except:
-                            pass
+                        await self.edit_status(download_info.event,
+                            self.space_manager.format_space_warning(download_info.dest_path, size_gb)
+                        )
                     continue
 
                 # Start download
@@ -337,15 +353,12 @@ class DownloadManager:
 
                         # Notify user
                         if download_info.event:
-                            try:
-                                await download_info.event.edit(
-                                    f"{download_info.emoji} **{download_info.media_type}**\n\n"
-                                    f"✅ **Space available!**\n"
-                                    f"📥 Moved to download queue...\n"
-                                    f"💾 Free space: {free_gb:.1f} GB"
-                                )
-                            except:
-                                pass
+                            await self.edit_status(download_info.event,
+                                f"{download_info.emoji} **{download_info.media_type}**\n\n"
+                                f"✅ **Space available!**\n"
+                                f"📥 Moved to download queue...\n"
+                                f"💾 Free space: {free_gb:.1f} GB"
+                            )
 
                 # Remove processed
                 for item in processed:
@@ -357,6 +370,11 @@ class DownloadManager:
     async def _download_file(self, download_info: DownloadInfo):
         """Execute file download with retry and safe handling"""
         msg_id = download_info.message_id
+        spool = None
+        temp_path = None
+        retain_local = False
+        moved_local = False
+        refreshed = False
 
         try:
             # Check cancellation
@@ -377,7 +395,9 @@ class DownloadManager:
                     self.logger.error(f"Error adding download to database: {e}")
 
             # Prepare paths
-            filepath = self._prepare_file_path(download_info)
+            if self.cloud:
+                spool = Path(tempfile.mkdtemp(prefix="cloud-", dir=self.config.paths.temp)).resolve()
+            filepath = self._prepare_file_path(download_info, spool)
             download_info.final_path = filepath
 
             # Check if file already exists (avoid duplicates)
@@ -388,11 +408,14 @@ class DownloadManager:
 
                 # Notifica utente
                 if download_info.event:
-                    await download_info.event.edit(
+                    await self.edit_status(download_info.event,
                         f"⚠️ **File already exists**\n\n"
                         f"The file `{filepath.name}` already exists in the destination.\n"
                         f"Download cancelled to avoid duplicates."
                     )
+                download_info.status = DownloadStatus.CANCELLED
+                if _database_manager:
+                    await _database_manager.update_download_status(msg_id, DownloadStatus.CANCELLED)
                 return
 
             self.logger.info(f"Download started: {download_info.filename} -> {filepath}")
@@ -402,7 +425,7 @@ class DownloadManager:
 
             # Notify start
             if download_info.event:
-                await download_info.event.edit(
+                await self.edit_status(download_info.event,
                     f"{download_info.emoji} **{download_info.media_type}**\n\n"
                     f"📥 **Downloading...**\n"
                     f"`{filepath.name}`\n\n"
@@ -421,36 +444,49 @@ class DownloadManager:
                     raise asyncio.CancelledError("Download cancelled by user")
 
                 now = time.time()
-                if now - last_update < 2:  # Update every 2 seconds
+                if now - last_update < 10:  # Avoid flooding Telegram during parallel transfers
                     return
 
                 last_update = now
                 await self._update_progress(download_info, current, total, path_info)
 
             # Download to temp first, then move (safer)
-            temp_path = self.config.paths.temp / f"{msg_id}_{filepath.name}"
+            temp_path = filepath.with_name(filepath.name + ".part") if spool else (
+                self.config.paths.temp / f"{msg_id}_{filepath.name}")
             temp_path.parent.mkdir(parents=True, exist_ok=True)
 
             # Download with automatic retry
             @RetryHelpers.async_retry(max_attempts=3, delay=2, exceptions=(Exception,))
             async def download_with_retry():
-                return await self.client.download_media(
-                    download_info.message,
-                    temp_path,
-                    progress_callback=progress_callback,
-                )
+                # Rate limits are not ordinary failures. Keep the queue slot and
+                # retry the transfer after Telegram's delay, without publishing a partial file.
+                while True:
+                    if msg_id in self.cancelled_downloads:
+                        raise asyncio.CancelledError
+                    try:
+                        return await self.client.download_media(
+                            download_info.message,
+                            temp_path,
+                            progress_callback=progress_callback,
+                        )
+                    except FloodWaitError as exc:
+                        delay = max(1, exc.seconds)
+                        self.logger.warning("Telegram paused download %s for %ds", msg_id, delay)
+                        await asyncio.sleep(delay)
 
             await download_with_retry()
+            if not temp_path.is_file() or (download_info.size and temp_path.stat().st_size != download_info.size):
+                raise DeliveryError("Telegram download is incomplete")
+            retain_local = spool is not None
 
             # Check final cancellation
             if msg_id in self.cancelled_downloads:
-                if temp_path.exists():
-                    temp_path.unlink()
                 raise asyncio.CancelledError("Download cancelled")
 
             # Move file to final position (atomic)
             if not FileHelpers.safe_move(temp_path, filepath):
                 raise Exception("Unable to move file to final destination")
+            moved_local = True
 
             # Check if file is an archive and extract if needed
             if self.config.extraction.enabled and self.extractor.is_archive(filepath):
@@ -458,22 +494,19 @@ class DownloadManager:
 
                 # Notify user about extraction
                 if download_info.event:
-                    try:
-                        await download_info.event.edit(
-                            f"{download_info.emoji} **{download_info.media_type}**\n\n"
-                            f"📦 **Extracting archive...**\n"
-                            f"`{filepath.name}`\n\n"
-                            f"{path_info}"
-                            f"Please wait..."
-                        )
-                    except:
-                        pass
+                    await self.edit_status(download_info.event,
+                        f"{download_info.emoji} **{download_info.media_type}**\n\n"
+                        f"📦 **Extracting archive...**\n"
+                        f"`{filepath.name}`\n\n"
+                        f"{path_info}"
+                        f"Please wait..."
+                    )
 
                 # Extract archive
                 success, video_files = await self.extractor.extract_archive(
                     archive_path=filepath,
                     extract_to=filepath.parent,
-                    delete_archive=self.config.extraction.delete_after_extract,
+                    delete_archive=not spool and self.config.extraction.delete_after_extract,
                 )
 
                 if success and video_files:
@@ -512,13 +545,25 @@ class DownloadManager:
                     self.logger.warning(f"Archive extraction failed or no video files found: {filepath.name}")
                     # Continue with the archive file itself if extraction failed
 
+            # Generate sidecars before the cloud batch is uploaded.
+            await self._handle_subtitles_download(download_info, filepath)
+            final_location = str(filepath)
+            if spool:
+                if download_info.event:
+                    await self.edit_status(download_info.event, "☁️ Uploading and verifying the cloud copy…")
+                jobs = [(file, file.relative_to(spool).as_posix())
+                        for file in sorted(spool.rglob("*")) if file.is_symlink() or file.is_file()]
+                refreshed = await self.cloud.deliver(spool, jobs, download_info.is_movie)
+                remote = self.cloud.config.movies if download_info.is_movie else self.cloud.config.tv
+                final_location = remote + "/" + filepath.relative_to(spool).as_posix()
+                retain_local = False
+            else:
+                file_hash = await FileHelpers.get_file_hash_async(filepath, timeout=30)
+                self.logger.info(f"File completed: {filepath} (hash: {file_hash})")
+
             # Completed
             download_info.status = DownloadStatus.COMPLETED
             download_info.end_time = time.time()
-
-            # Calculate hash for future deduplication
-            file_hash = await FileHelpers.get_file_hash_async(filepath, timeout=30)
-            self.logger.info(f"File completed: {filepath} (hash: {file_hash})")
 
             # Save to database
             if _database_manager:
@@ -526,7 +571,7 @@ class DownloadManager:
                     duration = int(download_info.end_time - download_info.start_time) if download_info.start_time else 0
                     await _database_manager.complete_download(
                         download_info.message_id,
-                        str(filepath),
+                        final_location,
                         duration,
                         download_info.speed_mbps,
                     )
@@ -534,11 +579,8 @@ class DownloadManager:
                 except Exception as e:
                     self.logger.error(f"Error saving to database: {e}")
 
-            # Download subtitles if configured
-            await self._handle_subtitles_download(download_info, filepath)
-
             # Notify completion
-            await self._notify_completion(download_info, filepath)
+            await self._notify_completion(download_info, filepath, refreshed=refreshed)
 
         except asyncio.CancelledError:
             self.logger.info(f"Download cancelled: {download_info.filename}")
@@ -552,18 +594,19 @@ class DownloadManager:
                 except Exception as e:
                     self.logger.error(f"Error saving cancellation to database: {e}")
 
-            # Cleanup temporary file
-            if "temp_path" in locals() and temp_path.exists():
+            # Keep complete cloud downloads for recovery, even after cancellation.
+            if temp_path and temp_path.exists() and not retain_local:
                 temp_path.unlink()
 
             # Cleanup final file and folders
-            if download_info.final_path and download_info.final_path.exists():
+            if not spool and moved_local and download_info.final_path and download_info.final_path.exists():
                 self.space_manager.smart_cleanup(download_info.final_path, download_info.is_movie)
 
             # Notify cancellation
             if download_info.event:
                 try:
-                    await download_info.event.edit(f"❌ **Download cancelled**\n\n" f"File: `{download_info.filename}`")
+                    note = "\nLocal copy retained for recovery." if retain_local else ""
+                    await self.edit_status(download_info.event, f"❌ **Download cancelled**\n\nFile: `{download_info.filename}`{note}")
                 except:
                     pass
 
@@ -585,7 +628,7 @@ class DownloadManager:
                     self.logger.error(f"Error saving failure to database: {db_err}")
 
             # Cleanup temporary file if exists
-            if "temp_path" in locals() and temp_path.exists():
+            if temp_path and temp_path.exists() and not retain_local:
                 temp_path.unlink()
 
             # Notify error (respecting user preferences)
@@ -599,16 +642,33 @@ class DownloadManager:
 
             if notify_failed and download_info.event:
                 try:
-                    if compact_messages:
-                        await download_info.event.edit(f"❌ **Failed**\n`{download_info.filename}`")
+                    if retain_local:
+                        await self.edit_status(download_info.event,
+                            f"⚠️ **Cloud delivery incomplete**\n`{download_info.filename}`\n"
+                            f"Local copy retained in `{spool.name}` for recovery."
+                        )
+                    elif compact_messages:
+                        await self.edit_status(download_info.event, f"❌ **Failed**\n`{download_info.filename}`")
                     else:
-                        await download_info.event.edit(
+                        await self.edit_status(download_info.event,
                             f"❌ **Download error**\n\n" f"File: `{download_info.filename}`\n" f"Error: `{str(e)}`"
                         )
                 except:
                     pass
 
         finally:
+            if spool and not retain_local:
+                # Only remove empty directories belonging to this private spool.
+                for directory in sorted(spool.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                    if directory.is_dir() and not directory.is_symlink():
+                        try:
+                            directory.rmdir()
+                        except OSError:
+                            pass
+                try:
+                    spool.rmdir()
+                except OSError:
+                    pass
             # Remove from structures
             if msg_id in self.download_tasks:
                 del self.download_tasks[msg_id]
@@ -616,7 +676,7 @@ class DownloadManager:
                 del self.active_downloads[msg_id]
             self.cancelled_downloads.discard(msg_id)
 
-    def _prepare_file_path(self, download_info: DownloadInfo) -> Path:
+    def _prepare_file_path(self, download_info: DownloadInfo, spool: Path | None = None) -> Path:
         """Prepare final file path"""
         # Determine filename and folder
         if download_info.selected_tmdb and download_info.tmdb_confidence >= 60:
@@ -630,6 +690,16 @@ class DownloadManager:
             # Use base naming
             folder_name = download_info.movie_folder or download_info.display_name
             filename = download_info.filename
+
+        if spool:
+            folder_name, filename = filename_part(folder_name), filename_part(filename)
+            view = self.cloud.config.movies_view if download_info.is_movie else self.cloud.config.tv_view
+            similar = FileNameParser.find_similar_folder(folder_name, view, threshold=0.75) if view else None
+            folder_path = spool / filename_part(similar or folder_name)
+            if not download_info.is_movie:
+                folder_path /= f"Season {download_info.selected_season:02d}"
+            folder_path.mkdir(parents=True, exist_ok=True)
+            return folder_path / filename
 
         # Create folder structure
         if download_info.is_movie:
@@ -715,22 +785,19 @@ class DownloadManager:
 
         # Update message
         if download_info.event:
-            try:
-                await download_info.event.edit(
-                    f"{download_info.emoji} **{download_info.media_type}**\n\n"
-                    f"📥 **Downloading...**\n"
-                    f"`{download_info.final_path.name}`\n\n"
-                    f"{path_info}"
-                    f"`[{bar}]`\n"
-                    f"**{progress:.1f}%** - {current_mb:.1f}/{total_mb:.1f} MB\n"
-                    f"⚡ Speed: **{speed:.1f} MB/s**\n"
-                    f"⏱ Time remaining: **{eta_str}**\n"
-                    f"{space_emoji} Free space: **{free_gb:.1f} GB**"
-                )
-            except:
-                pass
+            await self.edit_status(download_info.event,
+                f"{download_info.emoji} **{download_info.media_type}**\n\n"
+                f"📥 **Downloading...**\n"
+                f"`{download_info.final_path.name}`\n\n"
+                f"{path_info}"
+                f"`[{bar}]`\n"
+                f"**{progress:.1f}%** - {current_mb:.1f}/{total_mb:.1f} MB\n"
+                f"⚡ Speed: **{speed:.1f} MB/s**\n"
+                f"⏱ Time remaining: **{eta_str}**\n"
+                f"{space_emoji} Free space: **{free_gb:.1f} GB**"
+            )
 
-    async def _notify_completion(self, download_info: DownloadInfo, filepath: Path):
+    async def _notify_completion(self, download_info: DownloadInfo, filepath: Path, *, refreshed=False):
         """Notify download completion"""
         # Check user notification preferences
         user_config = await get_user_config_for_download(download_info.user_id)
@@ -746,7 +813,10 @@ class DownloadManager:
             self.logger.info(f"Download completed (notification disabled): {filepath}")
             return
 
-        final_free_gb = self.space_manager.get_free_space_gb(download_info.dest_path)
+        space_path = self.config.paths.temp if self.cloud else download_info.dest_path
+        final_free_gb = self.space_manager.get_free_space_gb(space_path)
+        result = ("Cloud copy verified; Jellyfin update requested." if refreshed else "Cloud copy verified.") \
+            if self.cloud else "🎬 Available on your media server!"
 
         # Relative path for display
         if download_info.is_movie:
@@ -760,18 +830,18 @@ class DownloadManager:
             try:
                 if compact_messages:
                     # Compact notification
-                    await download_info.event.edit(
-                        f"✅ **Completed**\n" f"`{filepath.name}`\n" f"💾 {final_free_gb:.1f} GB free"
+                    await self.edit_status(download_info.event,
+                        f"✅ **Completed**\n`{filepath.name}`\n💾 {final_free_gb:.1f} GB free\n{result}"
                     )
                 else:
                     # Detailed notification
-                    await download_info.event.edit(
+                    await self.edit_status(download_info.event,
                         f"✅ **Download completed!**\n\n"
                         f"{download_info.emoji} Type: **{download_info.media_type}**\n"
                         f"📁 File: `{filepath.name}`\n"
                         f"📂 Path: `{display_path}`\n"
                         f"💾 Remaining space: **{final_free_gb:.1f} GB**\n\n"
-                        f"🎬 Available on your media server!"
+                        f"{result}"
                     )
             except:
                 pass
@@ -836,7 +906,7 @@ class DownloadManager:
                                 "🎬 Available on your media server!",
                                 f"🎬 Available on your media server!\n📝 Subtitles: {langs}",
                             )
-                            await download_info.event.edit(updated_text)
+                            await self.edit_status(download_info.event, updated_text)
                     except Exception as e:
                         self.logger.debug(f"Error updating subtitle notification: {e}")
             else:

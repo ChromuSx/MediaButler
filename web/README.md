@@ -7,7 +7,7 @@ Modern web dashboard for MediaButler Telegram bot with real-time updates.
 - **Dashboard Overview**: Real-time statistics, charts, and download trends
 - **Download Management**: Monitor active downloads and view history
 - **User Management**: View users and their statistics (Admin only)
-- **Settings Panel**: Configure bot settings via web interface
+- **Settings Panel**: View the storage paths and limits configured by the deployment
 - **Real-time Updates**: WebSocket integration for live download progress
 - **Responsive Design**: Works on desktop, tablet, and mobile devices
 - **Authentication**: JWT-based secure authentication
@@ -130,8 +130,7 @@ web/
 
 ### Settings
 - `GET /api/settings/` - Get current settings
-- `PATCH /api/settings/` - Update settings (admin only)
-- `POST /api/settings/test-tmdb` - Test TMDB connection (admin only)
+- Change settings in the deployment environment and restart the bot and dashboard. Legacy `PATCH /api/settings/` clients receive HTTP 409.
 
 ### WebSocket
 - `WS /ws/updates` - Real-time updates stream

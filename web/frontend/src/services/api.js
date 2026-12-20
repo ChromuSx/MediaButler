@@ -137,16 +137,6 @@ export const settingsAPI = {
     const response = await api.get('/api/settings/');
     return response.data;
   },
-
-  update: async (data) => {
-    const response = await api.patch('/api/settings/', data);
-    return response.data;
-  },
-
-  testTMDB: async () => {
-    const response = await api.post('/api/settings/test-tmdb');
-    return response.data;
-  },
 };
 
 export default api;

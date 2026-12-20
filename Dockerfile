@@ -28,6 +28,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     gcc \
     curl \
+    rclone \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements for Docker cache

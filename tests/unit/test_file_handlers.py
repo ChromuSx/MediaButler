@@ -27,6 +27,7 @@ def handler():
         limits=SimpleNamespace(max_file_size_gb=10, min_free_space_gb=1),
     )
     instance.downloads = SimpleNamespace(
+        edit_status=AsyncMock(),
         active_downloads={},
         add_download=Mock(return_value=True),
         queue_download=AsyncMock(return_value=1),
@@ -180,6 +181,7 @@ async def test_download_again_uses_normal_recognition(handler, with_tmdb):
     handler.tmdb = Mock() if with_tmdb else None
     handler._process_with_tmdb = AsyncMock()
     manager = DownloadManager.__new__(DownloadManager)
+    manager._edits_paused_until = 0.0
     manager.active_downloads = {}
     manager.config = handler.config
     manager.config.logger = handler.logger

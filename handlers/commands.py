@@ -35,7 +35,7 @@ class CommandHandlers:
     async def setup_bot_commands(self):
         """Setup bot commands for autocomplete menu (visible when typing /)"""
         from telethon.tl.functions.bots import SetBotCommandsRequest
-        from telethon.tl.types import BotCommand
+        from telethon.tl.types import BotCommand, BotCommandScopeDefault
 
         # Define all commands with descriptions
         commands = [
@@ -64,7 +64,7 @@ class CommandHandlers:
             # Set commands using Telegram Bot API
             await self.client(
                 SetBotCommandsRequest(
-                    scope=None,  # Default scope (all users)
+                    scope=BotCommandScopeDefault(),  # Default scope (all users)
                     lang_code="",  # Default language
                     commands=commands,
                 )

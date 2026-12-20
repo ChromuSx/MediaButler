@@ -56,9 +56,6 @@ test_media/
 *.log
 logs/
 
-# Docker
-.dockerignore
-
 # Temporary files
 temp/
 tmp/

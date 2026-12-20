@@ -256,7 +256,7 @@ class CallbackHandlers:
         if not space_ok:
             position = self.downloads.queue_for_space(download_info)
 
-            await event.edit(
+            await self.downloads.edit_status(event,
                 f"🎬 **Movie** selected\n\n"
                 + self.space.format_space_warning(download_info.dest_path, size_gb)
                 + f"\nPosition in space queue: #{position}"
@@ -270,7 +270,7 @@ class CallbackHandlers:
         active_downloads = len(self.downloads.get_active_downloads())
 
         if active_downloads >= self.config.limits.max_concurrent_downloads:
-            await event.edit(
+            await self.downloads.edit_status(event,
                 f"🎬 **Movie** selected\n\n"
                 f"⏳ **Queued** - Position: #{position}\n"
                 f"Active downloads: {active_downloads}/{self.config.limits.max_concurrent_downloads}\n\n"
@@ -278,7 +278,7 @@ class CallbackHandlers:
                 f"Download will start automatically."
             )
         else:
-            await event.edit(
+            await self.downloads.edit_status(event,
                 f"🎬 **Movie** selected\n\n" f"📥 **Preparing download...**\n" f"✅ Available space: {free_gb:.1f} GB"
             )
 
@@ -332,7 +332,7 @@ class CallbackHandlers:
         if not space_ok:
             position = self.downloads.queue_for_space(download_info)
 
-            await event.edit(
+            await self.downloads.edit_status(event,
                 f"📺 **TV Series** selected\n\n"
                 + self.space.format_space_warning(download_info.dest_path, size_gb)
                 + f"\nPosition in space queue: #{position}"
@@ -343,7 +343,7 @@ class CallbackHandlers:
         position = await self.downloads.queue_download(download_info)
 
         # Notify
-        await event.edit(
+        await self.downloads.edit_status(event,
             f"📺 **TV Series** selected\n"
             f"📅 Season {download_info.selected_season}\n\n"
             f"📥 **Preparing download...**\n"

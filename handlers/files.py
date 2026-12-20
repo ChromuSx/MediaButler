@@ -399,7 +399,7 @@ class FileHandlers:
         if poster_url:
             info_text = f"[​]({poster_url})" + info_text
 
-        await msg.edit(info_text + space_warning, link_preview=True)
+        await self.downloads.edit_status(msg, info_text + space_warning, link_preview=True)
 
         # Auto-detect type from TMDB and proceed with download
         if download_info.selected_tmdb.is_tv_show:
@@ -419,7 +419,7 @@ class FileHandlers:
 
                 if not space_ok:
                     position = self.downloads.queue_for_space(download_info)
-                    await msg.edit(
+                    await self.downloads.edit_status(msg,
                         f"{download_info.emoji} **{download_info.media_type}**\n"
                         f"📅 Season {download_info.selected_season}\n\n"
                         + self.space.format_space_warning(download_info.dest_path, size_gb)
@@ -430,7 +430,7 @@ class FileHandlers:
                 # Queue download
                 position = await self.downloads.queue_download(download_info)
 
-                await msg.edit(
+                await self.downloads.edit_status(msg,
                     f"{download_info.emoji} **{download_info.media_type}**\n"
                     f"📅 Season {download_info.selected_season}\n\n"
                     f"📥 **Preparing download...**\n"
@@ -464,7 +464,7 @@ class FileHandlers:
             if not space_ok:
                 position = self.downloads.queue_for_space(download_info)
 
-                await msg.edit(
+                await self.downloads.edit_status(msg,
                     f"🎬 **Movie** selected\n\n"
                     + self.space.format_space_warning(download_info.dest_path, size_gb)
                     + f"\nPosition in space queue: #{position}"
@@ -476,7 +476,7 @@ class FileHandlers:
 
             len(self.downloads.get_active_downloads())
 
-            await msg.edit(
+            await self.downloads.edit_status(msg,
                 f"🎬 **Movie** selected\n\n"
                 f"📥 **Preparing download...**\n"
                 f"✅ Available space: {free_gb:.1f} GB\n"

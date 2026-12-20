@@ -177,7 +177,7 @@ docker compose down -v
 The services include health checks:
 
 - **Bot**: Simple Python availability check
-- **API**: HTTP GET to `/api/auth/me`
+- **API**: HTTP GET to `/api/health`
 
 Check service health:
 ```bash

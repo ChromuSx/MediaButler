@@ -81,7 +81,7 @@ services:
     depends_on:
       - mediabutler-bot
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/auth/me"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 3

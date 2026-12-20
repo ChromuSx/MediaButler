@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import List, Optional
 from dataclasses import dataclass
 
+from core.cloud_storage import CloudConfig
+
 # Load environment variables
 try:
     from dotenv import load_dotenv
@@ -146,6 +148,7 @@ class Config:
         self.telegram = self._load_telegram_config()
         self.tmdb = self._load_tmdb_config()
         self.paths = self._load_paths_config()
+        self.cloud = CloudConfig.from_env()
         self.limits = self._load_limits_config()
         self.auth = self._load_auth_config()
         self.subtitles = self._load_subtitle_config()

@@ -5,7 +5,7 @@
 </div>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-3.8+-blue?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+">
+  <img src="https://img.shields.io/badge/python-3.11+-blue?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/docker-ready-brightgreen?style=for-the-badge&logo=docker&logoColor=white" alt="Docker Ready">
   <img src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge" alt="MIT License">
   <img src="https://img.shields.io/badge/telegram-bot-blue?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Bot">
@@ -87,7 +87,9 @@ mediabutler/
 
 ### Prerequisites
 
-- Python 3.8+ or Docker
+- Python 3.11+ or Docker
+
+Local storage is the default. For optional verified cloud delivery and Jellyfin updates, see [Cloud delivery](CLOUD_STORAGE.md).
 - Telegram API credentials ([my.telegram.org](https://my.telegram.org))
 - Bot token from [@BotFather](https://t.me/botfather)
 - (Optional) TMDB API key for metadata

@@ -158,12 +158,8 @@ class SettingsResponse(BaseModel):
     paths: PathSettings
     limits: LimitSettings
     tmdb: TMDBSettings
-
-
-class SettingsUpdate(BaseModel):
-    paths: Optional[PathSettings] = None
-    limits: Optional[LimitSettings] = None
-    tmdb: Optional[TMDBSettings] = None
+    storage_mode: str = "local"
+    jellyfin_updates: bool = False
 
 
 # WebSocket models

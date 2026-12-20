@@ -94,12 +94,20 @@ class SpaceManager:
         Returns:
             (available, free_space_gb)
         """
-        usage = self.get_disk_usage(path)
-        if not usage:
+        temp_usage = self.get_disk_usage(self.config.paths.temp)
+        if not temp_usage:
             return False, 0.0
 
+        if getattr(self.config, "cloud", None):
+            free_gb = temp_usage.free_gb
+        else:
+            usage = self.get_disk_usage(path)
+            if not usage:
+                return False, 0.0
+            free_gb = min(temp_usage.free_gb, usage.free_gb)
+
         total_required = required_gb + self.config.limits.min_free_space_gb
-        return usage.free_gb >= total_required, usage.free_gb
+        return free_gb >= total_required, free_gb
 
     def get_all_disk_usage(self) -> Dict[str, DiskUsage]:
         """
